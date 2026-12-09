@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# skill-tripwire: a Claude Code hook that makes agents load the right skill when they change a part of the
+# code that skill covers. https://github.com/curusarn/skill-tripwire
+#
+# A tripwire is a file .claude/tripwires/<name>.md in a repository (or in ~/.claude/tripwires/ for every
+# repository). Its frontmatter names an area of the code (`paths:`, an extended regex over repo-relative
+# paths) and the skills that say how that area is built (`skills:`), or files to read instead (`read:`).
+# Its body says why, and goes into the message the agent gets.
+#
+#   PostToolUse (Edit, Write, MultiEdit, NotebookEdit, Bash): at the session's first change in a tripwire's
+#         area, tell the agent to load its skills and review the change against them (once per tripwire).
+#         PreToolUse on Bash notes the repository first, so what a command changes counts too.
+#   Stop: if the session changed files in a tripwire's area and never loaded its skills, block the stop
+#         once per tripwire. Changes that were already there when the session arrived, and the default
+#         branch merged or rebased in, don't count. Commits count only in a repository where the session
+#         ran a commit.
+#
+# Plain bash, grep, awk, sed and git: nothing to install.
+in=$(cat)
+field() { printf '%s' "$in" | sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+session=$(field session_id); transcript=$(field transcript_path)
+[ -n "$session" ] || exit 0
+state="${TMPDIR:-/tmp}/skill-tripwire/$session"; mkdir -p "$state"
+
+global="${SKILL_TRIPWIRE_GLOBAL:-$HOME/.claude/tripwires}"
+own() { ls "$1"/.claude/tripwires/*.md 2>/dev/null; }
+wires() { own "$1"; ls "$global"/*.md 2>/dev/null; }
+meta() { awk -v k="$1" 'NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>1&&index($0,k":")==1{sub("^[^:]*: *","");print;exit}' "$2"; }
+body() { awk 'NR==1&&$0!="---"{f=2} f==2{print;next} /^---$/{f++;next}' "$1" | tr '\n' ' ' | sed 's/  */ /g;s/^ //;s/ $//'; }
+key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
+json() { printf '%s' "$1" | sed 's/\\/\\\\/g;s/"/\\"/g' | awk '{printf "%s%s", (NR>1?"\\n":""), $0}'; }
+# Uncommitted and untracked files in the working tree.
+changed() { { git -C "$1" diff --name-only HEAD; git -C "$1" ls-files -o --exclude-standard; } 2>/dev/null | sort -u; }
+# Files of the commits made on this branch since the session's first change in the repo: its own line of
+# commits only (--first-parent), so merging or rebasing the default branch doesn't count; and only once the
+# session ran a commit there, so others' commits in a shared checkout don't count.
+committed() {
+  [ -e "$state/commits-$2" ] || return 0
+  local base head; head=$(cat "$state/head-$2" 2>/dev/null)
+  base=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)
+  git -C "$1" rev-parse -q --verify "$base" >/dev/null || base=
+  # $head is empty when the repository had no commits yet: then all its commits are the session's.
+  git -C "$1" log --first-parent --no-merges --format= --name-only HEAD --not $head $base 2>/dev/null
+}
+# A skill counts as loaded once the session or one of its subagents ran the Skill tool on it or read its
+# SKILL.md. The messages below name only the skill's folder, so they never match this.
+# A `read:` file counts once a tool's file_path or command names it.
+loaded() {  # loaded <skills> [<files to read>]
+  local files=("$transcript") s
+  [ -d "${transcript%.jsonl}/subagents" ] && files+=("${transcript%.jsonl}"/subagents/*.jsonl)
+  for s in $1; do
+    grep -qsE "\"skill\" *: *\"([^\"]*:)?$s\"|\.claude/skills/$s/SKILL\.md" "${files[@]}" || return 1
+  done
+  for s in $2; do
+    grep -qsE "\"(file_path|command)\" *: *\"[^\"]*$(printf '%s' "$s" | sed 's/[.[*^$()+?{|]/\\&/g')" "${files[@]}" || return 1
+  done
+}
+# Every reminder and block, and what the agent did next, goes to a local log, so you can see whether the
+# tripwires work. Set SKILL_TRIPWIRE_LOG=/dev/null to turn it off.
+log="${SKILL_TRIPWIRE_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/skill-tripwire/log.jsonl}"
+record() {  # record <event> <repo> <tripwire> <files>
+  mkdir -p "$(dirname "$log")" 2>/dev/null
+  printf '{"t":"%s","session":"%s","event":"%s","repo":"%s","branch":"%s","tripwire":"%s","files":"%s"}\n' \
+    "$(date -u +%FT%TZ)" "$session" "$1" "$(json "$2")" \
+    "$(json "$(git -C "$2" branch --show-current 2>/dev/null)")" "$3" "$(json "$4")" >> "$log"
+}
+load_text() {
+  local out="" s; for s in $1; do out="$out${out:+, }$s"; done
+  printf '%s. If the Skill tool does not list one, read the SKILL.md in its folder (.claude/skills/<name>/ in this repository or in your home directory).' "$out"
+}
+todo_text() {  # todo_text <skills> <reads>
+  [ -n "$1" ] && printf 'Load its skills now and follow them for the rest of this change: %s' "$(load_text "$1")"
+  [ -n "$1" ] && [ -n "$2" ] && printf ' '
+  [ -n "$2" ] && printf 'Read %s now and follow it for the rest of this change.' "$(printf '%s' "$2" | sed 's/ /, /g')"
+}
+
+# The first time the session touches a repository with tripwires, note what was already changed there.
+register() {
+  k=$(key "$1")
+  grep -qxF "$1" "$state/repos" 2>/dev/null && return
+  printf '%s\n' "$1" >> "$state/repos"
+  changed "$1" > "$state/before-$k"
+  git -C "$1" rev-parse -q --verify HEAD > "$state/head-$k" 2>/dev/null
+}
+# What the session changed in a repository: edited files, files that became changed after its first touch,
+# and its own commits since then.
+mine() { { changed "$1" | grep -vxF -f "$state/before-$2"; committed "$1" "$2"; cat "$state/edited-$2"; } 2>/dev/null | grep . | sort -u; }
+# Remind once per tripwire whose area holds one of these files (one per line), unless its skills are loaded.
+remind() {  # remind <repo> <files>
+  local msg="" wire name paths skills reads hits
+  while IFS= read -r wire; do
+    name=$(basename "$wire" .md); paths=$(meta paths "$wire"); skills=$(meta skills "$wire" | tr ',' ' '); reads=$(meta read "$wire" | tr ',' ' ')
+    [ -n "$paths" ] && [ -n "$skills$reads" ] || continue
+    hits=$(printf '%s\n' "$2" | grep -E "$paths" | head -n 3 | paste -sd, - | sed 's/,/, /g')
+    [ -n "$hits" ] || continue
+    [ -e "$state/reminded-$k-$name" ] && continue; touch "$state/reminded-$k-$name"
+    if loaded "$skills" "$reads"; then touch "$state/loaded-$k-$name"; record already-loaded "$1" "$name" "$hits"; continue; fi
+    record remind "$1" "$name" "$hits"
+    msg="$msg${msg:+ }Skill tripwire $name: you changed $hits, an area it covers. $(body "$wire") $(todo_text "$skills" "$reads") Before you call the change done, review your diff against it."
+  done < <(wires "$1")
+  [ -n "$msg" ] && printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' "$(json "$msg")"
+}
+# The repository a Bash command works in: that of its leading `cd` or `git -C`, else the session's.
+bash_repo() {
+  local dir cmd d
+  dir=$(field cwd); cmd=$(field command)
+  d=$(printf '%s' "$cmd" | sed -n -e 's/^cd  *\([^ &;|]*\).*/\1/p' -e 's/^git  *-C  *\([^ &;|]*\).*/\1/p' | head -n 1 | tr -d '\\"'"'")
+  d="${d/#\~/$HOME}"
+  case "$d" in /*) dir="$d" ;; ?*) dir="$dir/$d" ;; esac
+  dir=$(cd -P "$dir" 2>/dev/null && pwd) || return 1
+  repo=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ -n "$(wires "$repo")" ]
+}
+
+event=$(field hook_event_name); tool=$(field tool_name)
+
+# Before a shell command, so changes it makes (a script, a generator) count as the session's own.
+if [ "$event" = PreToolUse ] && [ "$tool" = Bash ]; then
+  bash_repo || exit 0
+  register "$repo"
+  # The whole input: field() stops at the command's first escaped quote, before a later `git commit`.
+  printf '%s' "$in" | grep -qE 'git( +-C +[^ ]+)? +commit' && touch "$state/commits-$(key "$repo")"
+  exit 0
+fi
+
+if [ "$event" = PostToolUse ] && [ "$tool" = Bash ]; then
+  bash_repo && grep -qxF "$repo" "$state/repos" 2>/dev/null || exit 0
+  # An unfinished merge, rebase or cherry-pick shows the incoming branch's files as uncommitted changes:
+  # wait until it's committed, when only the session's own commits count.
+  for h in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD; do git -C "$repo" rev-parse -q --verify "$h" >/dev/null 2>&1 && exit 0; done
+  k=$(key "$repo")
+  # Nothing left to remind about once every tripwire here has reminded (skips git on later commands).
+  while IFS= read -r wire; do
+    [ -e "$state/reminded-$k-$(basename "$wire" .md)" ] || { remind "$repo" "$(mine "$repo" "$k")"; break; }
+  done < <(wires "$repo")
+  exit 0
+fi
+
+if [ "$event" = PostToolUse ]; then
+  file=$(field file_path); [ -n "$file" ] || file=$(field notebook_path)
+  [ -n "$file" ] || exit 0
+  # Resolve symlinks (a checkout reached through a link) so the path is relative to the repo git reports.
+  dir=$(cd -P "$(dirname "$file")" 2>/dev/null && pwd) || exit 0
+  repo=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
+  [ -n "$(wires "$repo")" ] || exit 0
+  rel="${dir#"$repo"}/$(basename "$file")"; rel=${rel#/}
+  register "$repo"
+  printf '%s\n' "$rel" >> "$state/edited-$k"
+  remind "$repo" "$rel"
+  exit 0
+fi
+
+if [ "$event" = Stop ]; then
+  [ -s "$state/repos" ] || exit 0
+  msg=""; blocks=()
+  # A block counts (its mark and log line) only once its message is printed: a hook killed by its timeout
+  # before that never reached the agent, and its next Stop must block again.
+  while IFS= read -r repo; do
+    k=$(key "$repo")
+    mine=$(mine "$repo" "$k")
+    [ -n "$mine" ] || continue
+    while IFS= read -r wire <&3; do
+      name=$(basename "$wire" .md); paths=$(meta paths "$wire"); skills=$(meta skills "$wire" | tr ',' ' '); reads=$(meta read "$wire" | tr ',' ' ')
+      mark="$state/stopped-$k-$name"
+      [ -n "$paths" ] && [ -n "$skills$reads" ] || continue
+      hits=$(printf '%s\n' "$mine" | grep -E "$paths" | head -n 3 | paste -sd, - | sed 's/,/, /g')
+      [ -n "$hits" ] || continue
+      if loaded "$skills" "$reads"; then
+        if [ ! -e "$state/loaded-$k-$name" ]; then
+          touch "$state/loaded-$k-$name"
+          { [ -e "$state/reminded-$k-$name" ] || [ -e "$mark" ]; } && record loaded-after "$repo" "$name" "$hits"
+        fi
+        continue
+      fi
+      if [ -e "$mark" ]; then
+        [ -e "$state/ignored-$k-$name" ] || { touch "$state/ignored-$k-$name"; record ignored "$repo" "$name" "$hits"; }
+        continue
+      fi
+      blocks+=("$mark" "$repo" "$name" "$hits")
+      msg="$msg${msg:+ }Skill tripwire $name: your change touches an area it covers ($hits), and you haven't followed it yet. $(body "$wire") Before you finish: $(todo_text "$skills" "$reads") Then review your diff against it and fix what it flags."
+    done 3< <(wires "$repo")
+  done < "$state/repos"
+  [ -n "$msg" ] || exit 0
+  printf '{"decision":"block","reason":"%s"}\n' "$(json "$msg")"
+  for ((i = 0; i < ${#blocks[@]}; i += 4)); do touch "${blocks[i]}"; record stop-block "${blocks[i+1]}" "${blocks[i+2]}" "${blocks[i+3]}"; done
+  exit 0
+fi
+exit 0

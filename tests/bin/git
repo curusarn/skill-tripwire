@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# git, but slow in a repository named "slow" when SLOWGIT is set: for the timeout test.
+case " $* " in *"/slow "*) [ -n "$SLOWGIT" ] && sleep 3 ;; esac
+PATH="${PATH#*tests/bin:}" exec git "$@"
