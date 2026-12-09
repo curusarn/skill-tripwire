@@ -2,7 +2,7 @@
 
 Make coding agents read the right skill when they touch the code it covers.
 
-<p align="center"><img src="docs/tripwire.png" width="640" alt="The Claude logo, with arms and legs, reaches for a folder; a rope from the folder holds an anvil labelled SKILL.md over its head"></p>
+<p align="center"><img src="docs/tripwire.png" width="640" alt="The Claude app icon, with arms and legs, reaches for a folder; a rope from the folder holds an anvil labelled SKILL.md over its head"></p>
 
 ## Install
 
