@@ -13,11 +13,11 @@ edit() { hook "{\"session_id\":\"$1\",\"hook_event_name\":\"PostToolUse\",\"tool
 stop() { hook "{\"session_id\":\"$1\",\"hook_event_name\":\"Stop\",\"transcript_path\":\"$W/$1.jsonl\"}"; }
 skill() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n' "$2" >> "$W/$1.jsonl"; }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fails=$((fails + 1)); fi; }
-kind() { case "$1" in *'"decision":"block"'*'Skill tripwire tool-text:'*) echo block ;; *'Skill tripwire tool-text:'*) echo remind ;; '') echo none ;; *) echo "other: $1" ;; esac; }
+kind() { case "$1" in *'"decision":"block"'*'Skill tripwire:'*'SKILL.md'*) echo block ;; *'Skill tripwire:'*'SKILL.md'*) echo remind ;; '') echo none ;; *) echo "other: $1" ;; esac; }
 log() { grep -c "\"session\":\"$1\",\"event\":\"$2\"" "$XDG_STATE_HOME/skill-tripwire/log.jsonl" 2>/dev/null; }
 mk() {
-  git init -q -b main "$W/$1"; mkdir -p "$W/$1/.claude/tripwires" "$W/$1/app/tools"
-  printf -- '---\npaths: ^app/tools/\nskills: tool-text\n---\nTool descriptions cost tokens on every call.\n' > "$W/$1/.claude/tripwires/tool-text.md"
+  git init -q -b main "$W/$1"; mkdir -p "$W/$1/.claude" "$W/$1/app/tools"
+  { cat "$T/../skill-tripwires"; printf '^app/tools/   .claude/skills/tool-text/SKILL.md\nno-file-here\n'; } > "$W/$1/.claude/skill-tripwires"
   echo a > "$W/$1/a.md"; git -C "$W/$1" add -A; git -C "$W/$1" commit -qm init
 }
 
@@ -45,10 +45,19 @@ check "Bash outside any repository with tripwires: silent" "$(post s5 / ls)" ""
 mk r6; pre s6 "$W/r6" "touch app/tools/u.rb"; touch "$W/r6/app/tools/u.rb"
 check "Bash change in the area: reminded" "$(kind "$(post s6 "$W/r6" "touch app/tools/u.rb")")" remind
 
-mk r7; mkdir -p "$W/global"; git -C "$W/r7" rm -q .claude/tripwires/tool-text.md; git -C "$W/r7" commit -qm none
-printf -- '---\npaths: ^app/tools/\nskills: tool-text\n---\nGlobal.\n' > "$W/global/tool-text.md"
-check "global tripwire applies to every repository" "$(kind "$(edit s7 "$W/r7/app/tools/t.rb")")" remind
-rm "$W/global/tool-text.md"
+mk r7; git -C "$W/r7" rm -q .claude/skill-tripwires; git -C "$W/r7" commit -qm none
+check "no config: silent" "$(kind "$(edit s7a "$W/r7/app/tools/t.rb")")" none
+printf '^app/tools/ ~/.claude/skills/tool-text/SKILL.md\n' > "$W/global"
+check "global config applies to every repository" "$(kind "$(edit s7 "$W/r7/app/tools/t.rb")")" remind
+rm "$W/global"
+
+# A file to read outside the skills: counts once the session read it.
+mk r12; printf '^docs/ docs/STYLE.md\n' >> "$W/r12/.claude/skill-tripwires"
+mkdir -p "$W/r12/docs"; echo x > "$W/r12/docs/a.md"; out=$(edit s12 "$W/r12/docs/a.md")
+names() { case "$1" in *'docs/a.md'*'^docs/'*'Read docs/STYLE.md'*) echo yes ;; *) echo "$1" ;; esac; }
+check "reminder names the changed path and the file to read" "$(names "$out")" yes
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"%s"}}]}}\n' "$W/r12/docs/STYLE.md" >> "$W/s12.jsonl"
+check "file read after the reminder: stop passes" "$(stop s12)" ""
 
 # Merging main's change in the area is not the session's change.
 mk r8; ( cd "$W/r8" && git checkout -qb feat && echo mine > a.md && git commit -qam mine && git checkout -q main \
@@ -71,10 +80,23 @@ mk "with space"
 check "repository path with a space: reminded" "$(kind "$(edit s10 "$W/with space/app/tools/t.rb")")" remind
 
 # A repository with no commits yet: a file committed through Bash in the area still counts.
-git init -q -b main "$W/empty"; mkdir -p "$W/empty/.claude/tripwires" "$W/empty/app/tools"
-cp "$W/r1/.claude/tripwires/tool-text.md" "$W/empty/.claude/tripwires/"
+git init -q -b main "$W/empty"; mkdir -p "$W/empty/.claude" "$W/empty/app/tools"
+cp "$W/r1/.claude/skill-tripwires" "$W/empty/.claude/"
 pre s11 "$W/empty" "git add -A && git commit -qm first"; echo x > "$W/empty/app/tools/t.rb"
 ( cd "$W/empty" && git add -A && git commit -qm first )
 check "no commits yet, committed through Bash: reminded" "$(kind "$(post s11 "$W/empty" "git add -A && git commit -qm first")")" remind
+
+# The installer: registers once in settings.json, keeps other settings, updates in place, uninstalls cleanly.
+C="$W/claude"; mkdir -p "$C"; printf '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$C/settings.json"
+CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null; CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null
+check "install: hook and skill copied" "$([ -x "$C/hooks/skill-tripwire" ] && [ -f "$C/skills/skill-tripwire/SKILL.md" ] && echo yes)" yes
+check "install twice: registered once per event" "$(grep -o 'hooks/skill-tripwire' "$C/settings.json" | wc -l | tr -d ' ')" 3
+check "install: other settings kept" "$(grep -c '"other"\|"model"' "$C/settings.json")" 2
+CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" --uninstall >/dev/null
+check "uninstall: hook entries, hook and skill removed" "$(grep -c skill-tripwire "$C/settings.json"; ls "$C/hooks" "$C/skills" | grep -c skill-tripwire)" "0
+0"
+check "uninstall: other settings kept" "$(grep -c '"other"\|"model"' "$C/settings.json")" 2
+printf '{bad' > "$C/settings.json"; rm -rf "$C/hooks" "$C/skills"
+check "invalid settings.json: install fails, file untouched" "$(CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null 2>&1; echo "$? $(cat "$C/settings.json") $(ls "$C" | tr '\n' ' ')")" "1 {bad settings.json "
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

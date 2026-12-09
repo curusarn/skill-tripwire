@@ -1,0 +1,22 @@
+# Skill tripwires: https://github.com/curusarn/skill-tripwire
+#
+# This file ties parts of this repository to the files that say how to work on them. When a coding agent
+# changes a file whose path matches a pattern below, a hook tells it to read the file named on that line and
+# to review its change against it. If the agent tries to finish without having read it, the hook stops it
+# once and asks again. The hook does nothing for paths no line matches, and nothing at all without this file.
+#
+# Format: one tripwire per line, a path pattern, whitespace, then the file to read.
+#   - The pattern is an extended regular expression, matched against paths relative to the repository root.
+#     It can't contain spaces; use [ ] for one. ^ anchors it to the root.
+#   - The file is a path relative to the repository root, an absolute path, or one starting with ~/.
+#     Point it at a skill's SKILL.md, a style guide, a design doc: any Markdown file.
+#   - To make one file cover several areas, or one area need several files, repeat the line.
+#   - Lines starting with # and blank lines are ignored.
+#
+# Agents: when you add a skill or a guide that covers one part of the code, add a line here, so the next
+# agent that changes that part reads it. Keep patterns narrow: a tripwire on every change gets ignored.
+#
+# Examples:
+# ^app/tools/                      .claude/skills/tool-descriptions/SKILL.md
+# ^config/locales/|^app/views/     docs/WRITING_STYLE.md
+# ^db/migrate/                     .claude/skills/migrations/SKILL.md

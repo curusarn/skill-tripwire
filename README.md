@@ -2,18 +2,17 @@
 
 Coding agents have skills, the written know-how for one part of the code: how tool descriptions are worded, how the API is designed, how product copy reads. The agent is supposed to load a skill when it works on that part, but often it doesn't. It edits the file from memory and ships something the skill would have caught.
 
-A skill tripwire ties an area of a repository to the skills that cover it. When a [Claude Code](https://code.claude.com/docs/en/overview) agent changes a file in that area, the tripwire tells it to load those skills and check its change against them. If the agent tries to finish without loading them, the tripwire stops it once and asks again.
+A skill tripwire ties paths in a repository to the file that says how to work on them. When a [Claude Code](https://code.claude.com/docs/en/overview) agent changes a matching file, the tripwire tells it to read that file and check its change against it. If the agent tries to finish without reading it, the tripwire stops it once and asks again.
 
 ```text
-you changed app/tools/search.rb
-  → Skill tripwire tool-text: you changed app/tools/search.rb, an area it covers.
-    Tool descriptions cost agents tokens on every call. Load its skills now and
-    follow them for the rest of this change: tool-text. If the Skill tool does not
-    list one, read the SKILL.md in its folder (…). Before you call the change done,
-    review your diff against it.
+agent edits app/tools/search.rb
+  → Skill tripwire: you changed app/tools/search.rb, which matches ^app/tools/ in
+    .claude/skill-tripwires. Read .claude/skills/tool-descriptions/SKILL.md now and
+    follow it for the rest of this change. Before you call the change done, review
+    your diff against it.
 ```
 
-It is one bash script with no dependencies beyond git, grep, awk and sed.
+The hook is one bash script that needs only git, grep, awk and sed.
 
 ## Does it work?
 
@@ -31,54 +30,45 @@ For two newer skills, which came with their tripwires, 42 of 64 agents loaded th
 
 The samples are small, and we didn't measure whether loading the skill changed the code the agents shipped.
 
-## Setup
+## Install
 
-1. Copy `skill-tripwire` into the repository, as `.claude/hooks/skill-tripwire`, and make it executable.
-2. Register it in the repository's `.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/skill-tripwire", "timeout": 60 }] }
-    ],
-    "PostToolUse": [
-      { "matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/skill-tripwire", "timeout": 60 }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/skill-tripwire", "timeout": 60 }] }
-    ]
-  }
-}
+```bash
+curl -fsSL https://raw.githubusercontent.com/curusarn/skill-tripwire/main/install.sh | bash
 ```
 
-To use it for all your projects instead, put the script anywhere and register it the same way in `~/.claude/settings.json`, with its absolute path. Don't do both, or every reminder comes twice.
+This installs two things for every Claude Code project on the machine:
+- **The hook**, in `~/.claude/hooks/skill-tripwire`, registered in `~/.claude/settings.json`. Your other settings stay as they are.
+- **The `skill-tripwire` skill**, which teaches agents how to add tripwires.
 
-3. Add a tripwire.
+Restart running Claude Code sessions to pick it up. Run the same command again to update. To uninstall, add `-s -- --uninstall` after `bash`.
 
-## Tripwires
+The hook does nothing in a repository without a tripwire file, and quits quietly when something it needs is missing.
 
-Each tripwire is a file `.claude/tripwires/<name>.md`:
+## Add tripwires to a repository
 
-```markdown
----
-paths: ^app/tools/|^config/locales/
-skills: tool-text
----
-Tool descriptions cost agents tokens on every call, so their length follows how often agents call the tool.
+Copy [`skill-tripwires`](skill-tripwires) to `.claude/skill-tripwires` in the repository and add lines under its header:
+
+```text
+^app/tools/                      .claude/skills/tool-descriptions/SKILL.md
+^config/locales/|^app/views/     docs/WRITING_STYLE.md
 ```
 
-- `paths:` is an extended regex matched against file paths relative to the repository root.
-- `skills:` lists the skills to load, separated by commas. A skill counts as loaded once the agent, or one of its subagents, runs the Skill tool on it or reads its `SKILL.md`.
-- `read:` names files to read instead of, or as well as, skills, such as `API_GUIDELINES.md`. A file counts as read once a tool's file path or command names it.
-- The body says why the area needs the skill. It goes into the message the agent gets, so keep it to a sentence or two.
+Or ask an agent: "add a skill tripwire so changes to app/tools read our tool-descriptions skill".
 
-Tripwires in `~/.claude/tripwires/` apply to every repository. Set `SKILL_TRIPWIRE_GLOBAL` to use another folder.
+Each line is a path pattern, then the file to read:
+- **The pattern** is an extended regex over paths relative to the repository root. It can't contain spaces; use `[ ]` for one.
+- **The file** is relative to the repository root, absolute, or starts with `~/`. It can be any Markdown file: a skill's `SKILL.md`, a style guide, a design doc.
+- **Repeating lines**: to tie one file to several areas, or several files to one area, repeat the line.
+
+The template's header explains the format and the hook, so any agent that opens the file knows how to use it. Commit the file, and every teammate who installed skill-tripwire gets the same tripwires.
+
+Tripwires in `~/.claude/skill-tripwires` apply to every repository. Set `SKILL_TRIPWIRE_GLOBAL` to use another file.
 
 ## What it does
 
-- **On a change** (Edit, Write, NotebookEdit, or a Bash command that changes files): at the first change in a tripwire's area, if the skills aren't loaded yet, it adds the reminder to the agent's context. Each tripwire reminds once per session.
-- **On Stop**: if the session changed files in a tripwire's area and never loaded its skills, it blocks the stop once with the same instruction. The second time, it lets the agent stop.
+- **On a change** (Edit, Write, NotebookEdit, or a Bash command that changes files): at the first change to a path a line matches, the hook tells the agent to read that line's file, unless the session already read it. It reminds once per file.
+- **On Stop**: if the session changed a matching path and never read the file, the hook blocks the stop once with the same instruction. The second time, it lets the agent stop.
+- **What counts as read**: a tool call (Read, or a Bash command such as `cat`) whose path or command names the file. For a skill's `SKILL.md`, running the Skill tool on that skill also counts. Subagents' reads count too.
 - **What counts as the session's change**:
   - Counted: files it edited, files that changed after it arrived (such as generated files), and commits it made.
   - Not counted: changes already in the checkout when it arrived, and the default branch merged or rebased in.
@@ -93,7 +83,7 @@ A Stop check lists the changed files in each repository the session touched. Wit
 tests/run.sh
 ```
 
-The tests run the hook against throwaway repositories, and pass under the stock macOS bash 3.2 and under bash 5.
+The tests run the hook and the installer against throwaway repositories and settings. They pass under the stock macOS bash 3.2 and under bash 5.
 
 ## License
 
