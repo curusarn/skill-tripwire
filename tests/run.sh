@@ -86,6 +86,10 @@ pre s11 "$W/empty" "git add -A && git commit -qm first"; echo x > "$W/empty/app/
 ( cd "$W/empty" && git add -A && git commit -qm first )
 check "no commits yet, committed through Bash: reminded" "$(kind "$(post s11 "$W/empty" "git add -A && git commit -qm first")")" remind
 
+mk r13; pre s13 "$W/r13" "touch app/tools/z.rb"; touch "$W/r13/app/tools/z.rb"
+check "read-only Bash command: skips the check" "$(post s13 "$W/r13" "git status && ls app | grep z")" ""
+check "changing command after a read-only one: reminded" "$(kind "$(post s13 "$W/r13" "ls && make build")")" remind
+
 # The installer: registers once in settings.json, keeps other settings, updates in place, uninstalls cleanly.
 C="$W/claude"; mkdir -p "$C"; printf '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$C/settings.json"
 CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null; CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null

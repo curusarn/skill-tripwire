@@ -104,6 +104,17 @@ bash_repo() {
   [ -n "$(wires "$repo")" ]
 }
 
+# Whether a Bash command only reads: every part of it (split at |, &&, || and ;) starts with a command that
+# can't change files, and nothing is redirected into a file.
+readonly_cmd() {
+  local cmd; cmd=$(field command)
+  case "$cmd" in *'>'*|'') return 1 ;; esac
+  printf '%s\n' "$cmd" | awk '{ gsub(/&&|\|\||[|;]/, "\n"); print }' | sed 's/^ *//' | grep . | awk '
+    { w = $1; if (w == "git") { w = "git " ($2 == "-C" ? $4 : $2) } }
+    w !~ /^(cd|ls|cat|head|tail|less|grep|rg|ag|find|fd|wc|echo|printf|pwd|which|file|stat|tree|du|df|diff|jq|sort|uniq|cut|tr|awk|sed|basename|dirname|realpath|true|git status|git log|git diff|git show|git branch|git rev-parse|git ls-files|git blame|git grep|git remote|git fetch)$/ { bad = 1 }
+    END { exit bad }'
+}
+
 event=$(field hook_event_name); tool=$(field tool_name)
 
 # Before a shell command, so changes it makes (a script, a generator) count as the session's own.
@@ -120,6 +131,9 @@ if [ "$event" = PostToolUse ] && [ "$tool" = Bash ]; then
   # An unfinished merge, rebase or cherry-pick shows the incoming branch's files as uncommitted changes:
   # wait until it's committed, when only the session's own commits count.
   for h in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD; do git -C "$repo" rev-parse -q --verify "$h" >/dev/null 2>&1 && exit 0; done
+  # A command that only reads (ls, cat, grep, git status…) can't have changed anything: skip the git check.
+  # If it was misread, the Stop check still finds the change.
+  readonly_cmd && exit 0
   k=$(key "$repo")
   # Nothing left to remind about once every tripwire here has reminded (skips git on later commands).
   while IFS=$'\t' read -r file pat; do
