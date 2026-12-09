@@ -9,6 +9,7 @@ base="https://raw.githubusercontent.com/curusarn/skill-tripwire/main"
 dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 hook="$dir/hooks/skill-tripwire"
 skill="$dir/skills/skill-tripwire/SKILL.md"
+skilldir="$(dirname "$skill")"
 settings="$dir/settings.json"
 fail() { echo "skill-tripwire: $*" >&2; exit 1; }
 
@@ -52,7 +53,7 @@ EOF
 
 if [ "${1:-}" = --uninstall ]; then
   [ -f "$settings" ] && register uninstall
-  rm -f "$hook" "$skill"; rmdir "$(dirname "$skill")" 2>/dev/null || true
+  rm -f "$hook" "$skill" "$skilldir/suggest.py" "$skilldir/skill-tripwires"; rmdir "$skilldir" 2>/dev/null || true
   echo "skill-tripwire: removed. Tripwire files in your repositories stay, and do nothing without the hook."
   exit 0
 fi
@@ -72,8 +73,10 @@ if [ -s "$settings" ]; then
 fi
 mkdir -p "$dir/hooks" "$(dirname "$skill")"
 fetch skill-tripwire "$hook"; fetch skill/SKILL.md "$skill"
+fetch skill/suggest.py "$skilldir/suggest.py"; fetch skill-tripwires "$skilldir/skill-tripwires"
 chmod +x "$hook.tmp" && mv "$hook.tmp" "$hook" && mv "$skill.tmp" "$skill"
+mv "$skilldir/suggest.py.tmp" "$skilldir/suggest.py" && mv "$skilldir/skill-tripwires.tmp" "$skilldir/skill-tripwires"
 register install
 echo "skill-tripwire: installed the hook in $hook (registered in $settings) and the skill in $skill."
-echo "Add tripwires to a repository in .claude/skill-tripwires: copy the template from https://github.com/curusarn/skill-tripwire, or ask an agent to."
+echo "Next: in Claude Code, run the skill-tripwire skill (type /skill-tripwire). It finds instructions agents ignore and sets up tripwires for them."
 echo "Claude Code sessions that are already running pick it up after a restart."

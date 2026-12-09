@@ -1,10 +1,46 @@
 # skill-tripwire
 
-<p align="center"><img src="docs/tripwire.png" width="640" alt="A Claude spark reaches for a folder; a tripwire on the folder holds an anvil labelled SKILL.md over its head"></p>
+Make coding agents read the right skill when they touch the code it covers.
+
+<p align="center"><img src="docs/tripwire.png" width="640" alt="The Claude logo, with arms and legs, reaches for a folder; a rope from the folder holds an anvil labelled SKILL.md over its head"></p>
+
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/curusarn/skill-tripwire/main/install.sh | bash
+```
+
+Then, in Claude Code, run the skill:
+
+```text
+/skill-tripwire
+```
+
+It looks at the repository you're in, or asks which ones to set up when you're above several. It finds the skills and guides in them, and measures from your past sessions how often agents changed the code each one covers without reading it. It shows you a chart, ranked by confidence, for example:
+
+```text
+  1. .claude/skills/product-copy/SKILL.md
+     ^app/views/|^config/locales/
+     █████████████████░░░ ignored in 15 of 18 sessions that changed it (83%), high confidence
+
+  2. docs/API_GUIDELINES.md
+     ^app/controllers/api/
+     ██████████░░░░░░░░░░ ignored in 9 of 18 sessions that changed it (50%), high confidence
+```
+
+You confirm, and it writes `.claude/skill-tripwires`. Commit that file. Teammates' agents read its header, notice when they don't have the hook, and suggest the same one-line install to their users.
+
+The installer:
+- puts the hook in `~/.claude/hooks/skill-tripwire` and registers it in `~/.claude/settings.json`, leaving your other settings as they are;
+- puts the skill in `~/.claude/skills/skill-tripwire/`.
+
+Restart running sessions to pick it up. Run the command again to update, or with `-s -- --uninstall` after `bash` to remove it. The hook does nothing in a repository without a tripwire file, and quits quietly when something it needs is missing.
+
+## What it is
 
 Coding agents have skills, the written know-how for one part of the code: how tool descriptions are worded, how the API is designed, how product copy reads. The agent is supposed to load a skill when it works on that part, but often it doesn't. It edits the file from memory and ships something the skill would have caught.
 
-A skill tripwire ties paths in a repository to the file that says how to work on them. When a [Claude Code](https://code.claude.com/docs/en/overview) agent changes a matching file, the tripwire tells it to read that file and check its change against it. If the agent tries to finish without reading it, the tripwire stops it once and asks again.
+A skill tripwire ties paths in a repository to the file that says how to work on them. When a [Claude Code](https://code.claude.com/docs/en/overview) agent changes a matching file, the tripwire tells it to read that file and check its change against it. If the agent tries to end its turn without reading it, the tripwire stops it once and asks again.
 
 ```text
 agent edits app/tools/search.rb
@@ -32,23 +68,9 @@ For two newer skills, which came with their tripwires, 42 of 64 agents loaded th
 
 The samples are small, and we didn't measure whether loading the skill changed the code the agents shipped.
 
-## Install
+## The tripwire file
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/curusarn/skill-tripwire/main/install.sh | bash
-```
-
-This installs two things for every Claude Code project on the machine:
-- **The hook**, in `~/.claude/hooks/skill-tripwire`, registered in `~/.claude/settings.json`. Your other settings stay as they are.
-- **The `skill-tripwire` skill**, which teaches agents how to add tripwires.
-
-Restart running Claude Code sessions to pick it up. Run the same command again to update. To uninstall, add `-s -- --uninstall` after `bash`.
-
-The hook does nothing in a repository without a tripwire file, and quits quietly when something it needs is missing.
-
-## Add tripwires to a repository
-
-Copy [`skill-tripwires`](skill-tripwires) to `.claude/skill-tripwires` in the repository and add lines under its header:
+The skill writes it for you; to write it by hand, copy [`skill-tripwires`](skill-tripwires) to `.claude/skill-tripwires` and add lines under its header:
 
 ```text
 ^app/tools/                      .claude/skills/tool-descriptions/SKILL.md

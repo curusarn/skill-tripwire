@@ -93,7 +93,7 @@ check "changing command after a read-only one: reminded" "$(kind "$(post s13 "$W
 # The installer: registers once in settings.json, keeps other settings, updates in place, uninstalls cleanly.
 C="$W/claude"; mkdir -p "$C"; printf '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$C/settings.json"
 CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null; CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null
-check "install: hook and skill copied" "$([ -x "$C/hooks/skill-tripwire" ] && [ -f "$C/skills/skill-tripwire/SKILL.md" ] && echo yes)" yes
+check "install: hook and skill copied" "$([ -x "$C/hooks/skill-tripwire" ] && [ -f "$C/skills/skill-tripwire/SKILL.md" ] && [ -f "$C/skills/skill-tripwire/suggest.py" ] && [ -f "$C/skills/skill-tripwire/skill-tripwires" ] && echo yes)" yes
 check "install twice: registered once per event" "$(grep -o 'hooks/skill-tripwire' "$C/settings.json" | wc -l | tr -d ' ')" 3
 check "install: other settings kept" "$(grep -c '"other"\|"model"' "$C/settings.json")" 2
 CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" --uninstall >/dev/null
