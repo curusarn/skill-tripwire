@@ -1,5 +1,7 @@
 # skill-tripwire
 
+<p align="center"><img src="docs/tripwire.png" width="640" alt="A Claude spark reaches for a folder; a tripwire on the folder holds an anvil labelled SKILL.md over its head"></p>
+
 Coding agents have skills, the written know-how for one part of the code: how tool descriptions are worded, how the API is designed, how product copy reads. The agent is supposed to load a skill when it works on that part, but often it doesn't. It edits the file from memory and ships something the skill would have caught.
 
 A skill tripwire ties paths in a repository to the file that says how to work on them. When a [Claude Code](https://code.claude.com/docs/en/overview) agent changes a matching file, the tripwire tells it to read that file and check its change against it. If the agent tries to finish without reading it, the tripwire stops it once and asks again.
