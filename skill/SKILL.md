@@ -15,7 +15,7 @@ Run this when the user invokes the skill without a narrower ask. The user should
 
 1. **Say what you're going to do, before you run any command.** Keep it to a few sentences that cover what you'll do, what you'll read, where it goes, and that nothing changes without a yes. For example, inside a repository:
 
-   > I'll find which of this repository's instruction files agents tend to skip, and suggest tripwires that remind them. To do that, I'll run a script on this machine that scans your Claude Code sessions from the last 30 days, in all projects. It gives me only file names, paths and counts, not the conversations. With a lot of sessions the scan can take several minutes. Then I'll show you what I found, and I won't change anything until you confirm.
+   > I'll find which of this repository's instruction files agents tend to skip, and suggest tripwires that remind them. To do that, I'll run a script on this machine that scans your Claude Code sessions from the last 30 days, in all projects. It gives me only file names, paths and counts, not the conversations. If you have a lot of sessions, the scan can take a while. Then I'll show you what I found, and I won't change anything until you confirm.
 2. **Check the hook is installed.** It is if `~/.claude/hooks/skill-tripwire` exists. If it doesn't, give the user the install command from the template's header and continue.
 3. **Pick repositories.**
    - Inside a git repository: set up that one.
