@@ -103,4 +103,7 @@ check "uninstall: other settings kept" "$(grep -c '"other"\|"model"' "$C/setting
 printf '{bad' > "$C/settings.json"; rm -rf "$C/hooks" "$C/skills"
 check "invalid settings.json: install fails, file untouched" "$(CLAUDE_CONFIG_DIR="$C" "$T/../install.sh" >/dev/null 2>&1; echo "$? $(cat "$C/settings.json") $(ls "$C" | tr '\n' ' ')")" "1 {bad settings.json "
 
+# suggest.py: its counts and chart.
+python3 "$T/suggest_test.py" || fails=$((fails + 1))
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

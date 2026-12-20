@@ -16,17 +16,17 @@ Then, in Claude Code, run the skill:
 /skill-tripwire
 ```
 
-It looks at the repository you're in, or asks which ones to set up when you're above several. It finds the skills and guides in them, and measures from your past sessions how often agents changed the code each one covers without reading it. It shows you a chart, ranked by confidence, for example:
+It looks at the repository you're in, or asks which ones to set up when you're above several. It finds the skills and guides in them, and measures from your past sessions how often agents changed the code each one covers without reading it. You get a chart, for example:
 
 ```text
-  1. .claude/skills/product-copy/SKILL.md
-     ^app/views/|^config/locales/
-     █████████████████░░░ ignored in 15 of 18 sessions that changed it (83%), high confidence
+shop: how often agents changed the code without reading its guide, last 30 days
 
-  2. docs/API_GUIDELINES.md
-     ^app/controllers/api/
-     ██████████░░░░░░░░░░ ignored in 9 of 18 sessions that changed it (50%), high confidence
+  product-copy (skill)    █████████████████░░░  83%  15 of 18 sessions, high confidence
+  docs/API_GUIDELINES.md  ██████████░░░░░░░░░░  50%  9 of 18 sessions, high confidence
+  docs/TESTING.md         ██░░░░░░░░░░░░░░░░░░  10%  2 of 20 sessions, high confidence
 ```
+
+For each guide agents skipped, it reads what those sessions changed and compares that with the guide's rules. It suggests a tripwire only where a change broke a rule, and shows you which change and which rule. If nothing would help, it says so.
 
 You confirm, and it writes `.claude/skill-tripwires`. Commit that file. Teammates' agents read its header, notice when they don't have the hook, and suggest the same one-line install to their users.
 
