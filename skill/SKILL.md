@@ -28,16 +28,17 @@ Run this when the user invokes the skill without a narrower ask. The user should
 7. **Decide which tripwires would help.** Take the files with medium or high confidence that at least 2 sessions skipped. For each, see what those sessions did: `python3 <this folder>/suggest.py changes <repo> '<pattern>' <session>` prints what one changed in matching paths. Compare the changes of up to 3 sessions with the file's rules.
    - Suggest a tripwire only if you find a rule in the file that such a change broke, or a mistake the file would have prevented. Check that the rule was in the file at the time, and that the agent didn't fix it later in the session.
    - If the changes follow the rules anyway, don't suggest it: the agents didn't need the reminder.
-8. **Show the chart, make the case, then ask.** The user doesn't see the output of your commands, so write all of this in a message, before any question:
+8. **Show the chart, make the case and ask, all in one message that ends your turn.** Don't use a question dialog or any other tool after it: Claude Code shortens a message that a tool call follows to a one-line summary, so the user would never see the chart. They don't see the output of your commands either. The message holds:
    - **The chart**, copied from `measure` into a code block, every row. Show it even when you suggest nothing.
    - **The case for each tripwire you suggest**: what the file protects, what a session that skipped it got wrong (the date, the changed file, and the rule it broke, quoted), what that led to or could have, and how strong the evidence is. Say it plainly when it's only a few sessions.
    - **One line for each other file in the chart**: why it gets no tripwire.
+   - **The question**, last: which of the tripwires to add, and whether to also copy this skill into the repository as `.claude/skills/skill-tripwire/`, so teammates' agents can run setup and measure without installing anything. Recommend the copy for shared repositories. Say what to reply, such as "yes" for all of it.
 
-   If no tripwire would clearly help, say so and stop there: no question, no file. Otherwise ask which to add, with one option per tripwire that repeats its case in a sentence.
+   If no tripwire would clearly help, say so and stop there: no question, no file.
 9. **Write the file.**
    - If `.claude/skill-tripwires` doesn't exist, start from the template next to this skill, header included: it's what tells teammates' agents how the file works and how to get the hook.
    - Append the confirmed lines, aligned. Keep any lines already there.
-10. **Offer to add this skill to the repository** as `.claude/skills/skill-tripwire/` (copy this folder). Teammates' agents can then run setup and measure without installing anything. Recommend it for shared repositories.
+10. **Copy this folder** to `.claude/skills/skill-tripwire/` in the repository if they said yes to that.
 11. **Finish.** Tell the user to commit `.claude/skill-tripwires`, plus the skill if they added it. Teammates' agents will see the header and suggest the one-command install to them.
 
 ## When you get a "Skill tripwire" message
