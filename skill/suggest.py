@@ -81,11 +81,11 @@ def shell(cmd, cwd):
             if "$" not in t and not t.startswith("/dev/"):
                 writes.append(full(t))
         args = [w.strip("'\"") for w in re.findall(r"""'[^']*'|"[^"]*"|\S+""", REDIRECT.sub(" ", part))[1:]]
-        args = [w for w in args if re.search(r"\.\w{1,6}$", w) and not re.search(r"[\s$|{}]", w)]
+        args = [w for w in args if re.search(r"\.\w{1,6}$", w) and not re.search(r"[\s|]", w)]
         if WRITER.match(part):
-            writes += [full(w) for w in (args[-1:] if words[0] == "cp" else args)]
+            writes += [full(w) for w in (args[-1:] if words[0] == "cp" else args) if not re.search(r"[${}]", w)]
         elif READER.match(part):
-            reads += [full(w.split(":", 1)[-1]) for w in args if w.endswith(".md")]
+            reads += [w if "$" in w else full(w.split(":", 1)[-1]) for w in args if w.endswith(".md")]
     for body in scripts:
         writes += [os.path.normpath(os.path.join(here, os.path.expanduser(w))) for w in (q[1:-1] for q in QUOTED.findall(SCRIPT_READS.sub("", body))) if PATH.fullmatch(w)]
     return writes, reads
@@ -125,15 +125,17 @@ def parse(f):
 
 def sessions(days):
     """Every session of the last days, its transcripts (subagents' included) merged. Parsed by a few processes."""
-    since = time.time() - days * 86400
-    files = []
-    for f in glob.glob(os.path.join(CONFIG, "projects", "**", "*.jsonl"), recursive=True):
+    since, root, groups = time.time() - days * 86400, os.path.join(CONFIG, "projects"), collections.defaultdict(list)
+    for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True):
         try:
-            if os.path.getmtime(f) >= since:
-                files.append((os.path.getsize(f), f))
+            st = os.stat(f)
         except OSError:
-            pass
-    out = {}
+            continue
+        # <project>/<session>.jsonl, and its subagents' in <project>/<session>/
+        groups["/".join(os.path.relpath(f, root).split(os.sep)[:2]).removesuffix(".jsonl")].append((st.st_mtime, st.st_size, f))
+    # A session still in use keeps all its transcripts: a guide read long ago by a subagent was still read.
+    files = [(size, f) for g in groups.values() if max(g)[0] >= since for _, size, f in g]
+    out, first = {}, time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(since))
     files = [f for _, f in sorted(files, reverse=True)]
     try:
         with multiprocessing.Pool(max(1, min(6, (os.cpu_count() or 2) // 2))) as pool:
@@ -144,7 +146,8 @@ def sessions(days):
         for k, s in part.items():
             o = out.setdefault(k, {"edits": {}, "loads": []})
             for e, t in s["edits"].items():
-                o["edits"][e] = max(t, o["edits"].get(e, ""))
+                if t >= first:
+                    o["edits"][e] = max(t, o["edits"].get(e, ""))
             o["loads"] += s["loads"]
     return out
 
@@ -258,7 +261,7 @@ def measure(repo, pairs, all_sessions):
             mine.append((edits, dict(sess, id=sid)))
     rows = []
     for f, pattern in pairs:
-        c = {"file": f, "skill": (re.search(r"\.claude/skills/([^/]+)/SKILL\.md$", f) or [None, None])[1]}
+        c = {"file": f, "skill": (re.search(r"([^/]+)/SKILL\.md$", f) or [None, None])[1]}
         try:
             rx = re.compile(pattern)
         except re.error as e:
@@ -292,7 +295,7 @@ def listing(result):
 
 
 def label(path):
-    m = re.search(r"skills/([^/]+)/SKILL\.md$", path)
+    m = re.search(r"([^/]+)/SKILL\.md$", path)
     return m[1] + " (skill)" if m else path
 
 
